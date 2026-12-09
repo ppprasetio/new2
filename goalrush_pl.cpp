@@ -10,6 +10,7 @@
 //
 //   int         glpl_table_push(comp, title, matchday, data, duration_ms)  animated league table
 //   void        glpl_table_clear(void)
+//   int         glpl_prematch_push(comp, title, matchday, data, duration_ms)  match preview: position / points / form dots / H2H dots
 // Config (root_dir\config.ini, optional):  [plfeed] position=top_right|top_left width=450 top=70
 //                                          side_margin=16 opacity_percent=100
 #define WIN32_LEAN_AND_MEAN
@@ -449,6 +450,7 @@ struct Table {
     ULONGLONG tA0 = 0;      // row animation clock (restarts on every update)
     int mode = 0;           // 0 = league table, 1 = pre-match preview card
     std::wstring h2h;       // preview: head-to-head line
+    std::wstring h2hForm;   // preview: last meetings from the HOME club's view, oldest -> newest ("WLWDW")
     bool active = false, dirty = false;
 } g_tbl;
 
@@ -833,9 +835,30 @@ static void paintPrematch(Graphics& g, const Table& T) {
     dots(hm.form, cxL); dots(aw.form, cxR);
     y += 30.f;
 
-    // head-to-head bar
+    // head-to-head bar: text on the left, last meetings (home club's view) as W/D/L dots on the right
     { SolidBrush pb(purple); g.FillRectangle(&pb, TBX, H - 30.f, TW - TBX, 30.f); }
-    drawText(g, upper(T.h2h), ff, 12.f, FontStyleBold, Color(255, 255, 255, 255), TBX + 10.f, H - 30.f, TW - TBX - 20.f, 30.f, StringAlignmentCenter, TW - TBX - 24.f);
+    {
+        float textX = TBX + 10.f, textW = TW - TBX - 20.f;
+        StringAlignment al = StringAlignmentCenter;
+        const std::wstring& hf = T.h2hForm;
+        if (!hf.empty()) {
+            const float R = 9.f, gap = 22.f;
+            int n = (int)std::min<size_t>(hf.size(), 5);
+            float x0 = (TW - 16.f - R) - gap * (float)(n - 1);
+            for (int i = 0; i < n; i++) {
+                wchar_t ch = hf[hf.size() - (size_t)n + (size_t)i];
+                Color col = ch == L'W' ? Color(255, 0, 185, 85) : (ch == L'L' ? Color(255, 230, 45, 60) : Color(255, 150, 150, 165));
+                float dx = x0 + gap * (float)i, dy = H - 15.f;
+                SolidBrush db(col); g.FillEllipse(&db, dx - R, dy - R, R * 2.f, R * 2.f);
+                Pen wp(Color(255, 255, 255, 255), 1.5f); g.DrawEllipse(&wp, dx - R, dy - R, R * 2.f, R * 2.f);
+                wchar_t t2[2] = { ch, 0 };
+                drawText(g, t2, ff, 11.f, FontStyleBold, Color(255, 255, 255, 255), dx - R, dy - R, R * 2.f, R * 2.f, StringAlignmentCenter);
+            }
+            textW = (x0 - R - 12.f) - textX;
+            al = StringAlignmentNear;
+        }
+        drawText(g, upper(T.h2h), ff, 12.f, FontStyleBold, Color(255, 255, 255, 255), textX, H - 30.f, textW, 30.f, al, textW - 4.f);
+    }
     g.ResetClip();
 
     // league logo overlapping the left edge, white outline (same as the table)
@@ -1176,7 +1199,8 @@ __declspec(dllexport) int glpl_table_push(const char* comp, const char* title, i
     return 1;
 }
 
-// data lines: "T|id|name|pos|pts|p|gd|form" (home first, then away) and "H|head-to-head text"
+// data lines: "T|id|name|pos|pts|p|gd|form" (home first, then away) and "H|head-to-head text|WLWDW"
+//   (the optional 3rd field = last meetings from the HOME club's view, oldest -> newest, drawn as dots)
 __declspec(dllexport) int glpl_prematch_push(const char* comp, const char* title, int matchday, const char* data, int duration_ms) {
     if (!g_hooked || !data) return 0;
     Table T; T.mode = 1;
@@ -1184,7 +1208,7 @@ __declspec(dllexport) int glpl_prematch_push(const char* comp, const char* title
     for (auto& line : splitStr(data, '\n')) {
         if (line.empty()) continue;
         auto f = splitStr(line, '|');
-        if (f.size() >= 2 && f[0] == "H") { T.h2h = widen(f[1].c_str()); continue; }
+        if (f.size() >= 2 && f[0] == "H") { T.h2h = widen(f[1].c_str()); if (f.size() > 2) T.h2hForm = widen(f[2].c_str()); continue; }
         if (f.size() < 7 || f[0] != "T") continue;
         TRow r;
         r.id = atoi(f[1].c_str()); r.name = widen(f[2].c_str()); r.pos = atoi(f[3].c_str());
