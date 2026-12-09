@@ -438,6 +438,7 @@ struct TRow {
     std::wstring name, score;
     float oldPos = -1.f;      // <0 = no previous position known
     bool up = false;          // improved: points up or position up -> green flash
+    std::wstring form;        // match preview: last results, oldest -> newest ("WWDLW")
     bool ptsUp = false;
 };
 struct Table {
@@ -446,6 +447,8 @@ struct Table {
     int md = 0, dur = 5500;
     ULONGLONG t0 = 0;       // card lifetime (slide in/out)
     ULONGLONG tA0 = 0;      // row animation clock (restarts on every update)
+    int mode = 0;           // 0 = league table, 1 = pre-match preview card
+    std::wstring h2h;       // preview: head-to-head line
     bool active = false, dirty = false;
 } g_tbl;
 
@@ -492,6 +495,7 @@ static const float TDW = 480.f, T_HEAD = 40.f, T_COLH = 22.f, T_RH = 44.f, T_FOO
 static const float LL_HEAD = 44.f, LL_COLH = 26.f, LL_RH = 42.f, LL_FOOT = 12.f;
 static bool isLaLiga(const std::wstring& comp) { return upper(comp) == L"LALIGA"; }
 static const float TW_PL = 470.f, PL_HEAD = 30.f, PL_RH = 30.f, PL_FOOT = 20.f, PL_BX = 46.f;   // pl_world_feed skin
+static const float PM_H = 214.f;   // match preview card height
 static float tableHeightPL(int n) { return PL_HEAD + PL_RH * (float)n + PL_FOOT; }
 static float tableHeight(int n, bool ll = false) { return ll ? (LL_HEAD + LL_COLH + n * LL_RH + LL_FOOT) : (T_HEAD + T_COLH + n * T_RH + T_FOOT); }
 
@@ -759,6 +763,100 @@ static void paintTablePL(Graphics& g, const Table& T, double t) {
     }
 }
 
+// ---- Match preview card (pre-kickoff): positions, points, last-5 form, head-to-head
+static std::wstring ordinalW(int n) {
+    int m100 = n % 100, m10 = n % 10;
+    const wchar_t* suf = (m100 >= 11 && m100 <= 13) ? L"th" : (m10 == 1 ? L"st" : (m10 == 2 ? L"nd" : (m10 == 3 ? L"rd" : L"th")));
+    wchar_t b[24]; swprintf(b, 24, L"%d%ls", n, suf); return b;
+}
+static void paintPrematch(Graphics& g, const Table& T) {
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.Clear(Color(0, 0, 0, 0));
+    if (T.rows.size() < 2) return;
+    FontFamily* ff = pickPLFamily();
+    const TRow& hm = T.rows[0]; const TRow& aw = T.rows[1];
+    const float THH = PL_HEAD, TBX = PL_BX, TW = TW_PL, H = PM_H;
+    const float hx0 = TBX + 70.f, cx = (TBX + TW) / 2.f;
+    const float cxL = TBX + 100.f, cxR = TW - 100.f;
+    const Color ink(255, 45, 10, 70), purple(255, 56, 0, 92), dim(255, 120, 95, 150);
+
+    { GraphicsPath hp; roundPath(hp, hx0, 0.f, TW - hx0, THH + 6.f, 9.f, 9.f, 0.f, 0.f);
+      LinearGradientBrush gb(PointF(hx0, 0.f), PointF(TW, 0.f), Color(255, 100, 80, 240), Color(255, 222, 90, 208));
+      g.FillPath(&gb, &hp); }
+    std::wstring title = upper(T.title); if (title.empty()) title = L"MATCH PREVIEW";
+    drawText(g, title, ff, 17.f, FontStyleBoldItalic, Color(255, 255, 255, 255), hx0 + 14.f, 0.f, 200.f, THH, StringAlignmentNear, 170.f);
+    { wchar_t b[32]; swprintf(b, 32, L"MATCHDAY %d", T.md);
+      drawText(g, b, ff, 11.f, FontStyleBold, Color(235, 255, 255, 255), TW - 150.f, 0.f, 136.f, THH, StringAlignmentFar); }
+
+    GraphicsPath body; roundPath(body, TBX, THH - 4.f, TW - TBX, H - THH + 4.f, 9.f, 9.f, 9.f, 9.f);
+    { SolidBrush wb(Color(255, 255, 255, 255)); g.FillPath(&wb, &body); }
+    g.SetClip(&body, CombineModeReplace);
+
+    // crests, names, VS
+    const float cy1 = THH + 34.f;
+    tCrest(g, hm.id, hm.name, cxL, cy1, 40.f, ff);
+    tCrest(g, aw.id, aw.name, cxR, cy1, 40.f, ff);
+    drawText(g, upper(hm.name), ff, 15.f, FontStyleBold, ink, cxL - 82.f, cy1 + 22.f, 164.f, 22.f, StringAlignmentCenter, 160.f);
+    drawText(g, upper(aw.name), ff, 15.f, FontStyleBold, ink, cxR - 82.f, cy1 + 22.f, 164.f, 22.f, StringAlignmentCenter, 160.f);
+    drawText(g, L"VS", ff, 22.f, FontStyleBoldItalic, Color(255, 190, 70, 200), cx - 30.f, cy1 - 14.f, 60.f, 28.f, StringAlignmentCenter);
+
+    // stat rows: value | label | value
+    float y = THH + 82.f;
+    auto statRow = [&](const wchar_t* label, const std::wstring& l, const std::wstring& r, bool zebra) {
+        if (zebra) { SolidBrush zb(Color(255, 247, 244, 251)); g.FillRectangle(&zb, TBX, y, TW - TBX, 24.f); }
+        drawText(g, label, ff, 10.5f, FontStyleBold, dim, cx - 50.f, y, 100.f, 24.f, StringAlignmentCenter);
+        drawText(g, l, ff, 16.f, FontStyleBold, ink, cxL - 50.f, y, 100.f, 24.f, StringAlignmentCenter);
+        drawText(g, r, ff, 16.f, FontStyleBold, ink, cxR - 50.f, y, 100.f, 24.f, StringAlignmentCenter);
+        y += 24.f;
+    };
+    wchar_t b1[24], b2[24];
+    statRow(L"POSITION", ordinalW(hm.pos), ordinalW(aw.pos), true);
+    swprintf(b1, 24, L"%d", hm.pts); swprintf(b2, 24, L"%d", aw.pts);
+    statRow(L"POINTS", b1, b2, false);
+
+    // form dots (oldest -> newest, left to right)
+    { SolidBrush zb(Color(255, 247, 244, 251)); g.FillRectangle(&zb, TBX, y, TW - TBX, 30.f); }
+    drawText(g, L"FORM", ff, 10.5f, FontStyleBold, dim, cx - 50.f, y, 100.f, 30.f, StringAlignmentCenter);
+    auto dots = [&](const std::wstring& f, float ccx) {
+        const float R = 8.f, gap = 21.f;
+        float x0 = ccx - gap * 2.f;
+        for (int i = 0; i < 5; i++) {
+            wchar_t ch = (i < (int)f.size()) ? f[i] : L'-';
+            Color col = ch == L'W' ? Color(255, 0, 185, 85) : (ch == L'L' ? Color(255, 230, 45, 60) : (ch == L'D' ? Color(255, 150, 150, 165) : Color(255, 225, 225, 232)));
+            float dx = x0 + gap * (float)i, dy = y + 15.f;
+            SolidBrush db(col); g.FillEllipse(&db, dx - R, dy - R, R * 2.f, R * 2.f);
+            if (ch != L'-') { wchar_t t2[2] = { ch, 0 }; drawText(g, t2, ff, 10.f, FontStyleBold, Color(255, 255, 255, 255), dx - R, dy - R, R * 2.f, R * 2.f, StringAlignmentCenter); }
+        }
+    };
+    dots(hm.form, cxL); dots(aw.form, cxR);
+    y += 30.f;
+
+    // head-to-head bar
+    { SolidBrush pb(purple); g.FillRectangle(&pb, TBX, H - 30.f, TW - TBX, 30.f); }
+    drawText(g, upper(T.h2h), ff, 12.f, FontStyleBold, Color(255, 255, 255, 255), TBX + 10.f, H - 30.f, TW - TBX - 20.f, 30.f, StringAlignmentCenter, TW - TBX - 24.f);
+    g.ResetClip();
+
+    // league logo overlapping the left edge, white outline (same as the table)
+    const wchar_t* logoPath = L"epl_badges\\premier_league_lion.png";
+    { std::wstring cu = upper(T.comp);
+      if (cu == L"CHAMPIONSHIP") logoPath = L"logos\\championship.png";
+      else if (cu == L"SKY BET ONE") logoPath = L"logos\\league_one.png";
+      else if (cu == L"SKY BET TWO") logoPath = L"logos\\league_two.png"; }
+    Image* lion = cachedThumb(logoPath);
+    if (!lion && logoPath[0] == L'l') lion = cachedThumb(L"epl_badges\\premier_league_lion.png");
+    if (lion) {
+        float w = (float)lion->GetWidth(), h = (float)lion->GetHeight();
+        float sc = std::min(74.f / w, 92.f / h), lw = w * sc, lh = h * sc, lx = 4.f, ly = (THH + 60.f) - lh / 2.f;
+        ColorMatrix cm = { 0, 0, 0, 0, 0,  0, 0, 0, 0, 0,  0, 0, 0, 0, 0,  0, 0, 0, 1, 0,  1, 1, 1, 0, 1 };
+        ImageAttributes ia; ia.SetColorMatrix(&cm, ColorMatrixFlagsDefault, ColorAdjustTypeBitmap);
+        for (int q = 0; q < 16; q++) { float ang = (float)q * 6.2831853f / 16.f;
+            g.DrawImage(lion, RectF(lx + 2.6f * std::cos(ang), ly + 2.6f * std::sin(ang), lw, lh), 0.f, 0.f, w, h, UnitPixel, &ia); }
+        g.DrawImage(lion, lx, ly, lw, lh);
+    }
+}
+
 // ---- LaLiga world-feed skin: coral header, PTS / GP / GF columns, navy position boxes
 static void paintTableLL(Graphics& g, const Table& T, double t) {
     g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -907,15 +1005,16 @@ static void drawTable(IDXGISwapChain* sc) {
     if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) || !bb) return;
     D3D11_TEXTURE2D_DESC bdsc; bb->GetDesc(&bdsc);
     float W = (float)bdsc.Width, H = (float)bdsc.Height;
-    const bool ll = isLaLiga(T.comp);
+    const bool pm = (T.mode == 1);
+    const bool ll = !pm && isLaLiga(T.comp);
     const float dw = ll ? TDW : TW_PL;
     float ps = (g_tcfg.width / dw) * (H / 1080.f);
-    float dh = ll ? tableHeight((int)T.rows.size(), true) : tableHeightPL((int)T.rows.size());
+    float dh = pm ? PM_H : (ll ? tableHeight((int)T.rows.size(), true) : tableHeightPL((int)T.rows.size()));
     int pw = (int)std::ceil(dw * ps), ph = (int)std::ceil(dh * ps);
     double tA = (double)(GetTickCount64() - T.tA0);
     if (pw < 16 || ph < 16) { bb->Release(); return; }
 
-    bool animating = tA < T_ANIM_END + 2000;
+    bool animating = !pm && tA < T_ANIM_END + 2000;
     if (dirty || animating || pw != g_tW || ph != g_tH || !g_srvT) {
         if (pw != g_tW || ph != g_tH || !g_texT) {
             rel(g_srvT); rel(g_texT);
@@ -929,7 +1028,7 @@ static void drawTable(IDXGISwapChain* sc) {
         }
         Bitmap bmp(pw, ph, PixelFormat32bppPARGB);
         g_badgeDir = isLaLiga(T.comp) ? L"laliga_badge" : L"";
-        { Graphics g(&bmp); g.ScaleTransform(ps, ps); if (ll) paintTableLL(g, T, tA); else paintTablePL(g, T, tA); }
+        { Graphics g(&bmp); g.ScaleTransform(ps, ps); if (pm) paintPrematch(g, T); else if (ll) paintTableLL(g, T, tA); else paintTablePL(g, T, tA); }
         BitmapData bd; Rect rc(0, 0, pw, ph);
         if (bmp.LockBits(&rc, ImageLockModeRead, PixelFormat32bppPARGB, &bd) == Ok) {
             std::vector<unsigned char> buf((size_t)pw * ph * 4);
@@ -1066,7 +1165,7 @@ __declspec(dllexport) int glpl_table_push(const char* comp, const char* title, i
     }
     for (auto& r : T.rows) g_snap[r.id] = { r.pos, r.pts, r.gd };
     g_snapComp = T.comp; g_snapTick = now;
-    if (g_tbl.active && g_tbl.comp == T.comp && (double)(now - g_tbl.t0) < (double)g_tbl.dur - 450.0) {
+    if (g_tbl.active && g_tbl.mode == 0 && g_tbl.comp == T.comp && (double)(now - g_tbl.t0) < (double)g_tbl.dur - 450.0) {
         // card already visible: no new slide-in, just glide the rows and extend the display time
         T.t0 = g_tbl.t0; T.dur = (int)(now - g_tbl.t0) + T.dur;
     } else T.t0 = now;
@@ -1074,6 +1173,29 @@ __declspec(dllexport) int glpl_table_push(const char* comp, const char* title, i
     T.active = true; T.dirty = true;
     g_tbl = T;
     LeaveCriticalSection(&g_cs);
+    return 1;
+}
+
+// data lines: "T|id|name|pos|pts|p|gd|form" (home first, then away) and "H|head-to-head text"
+__declspec(dllexport) int glpl_prematch_push(const char* comp, const char* title, int matchday, const char* data, int duration_ms) {
+    if (!g_hooked || !data) return 0;
+    Table T; T.mode = 1;
+    T.comp = widen(comp); T.title = widen(title); T.md = matchday; T.dur = duration_ms > 2500 ? duration_ms : 2500;
+    for (auto& line : splitStr(data, '\n')) {
+        if (line.empty()) continue;
+        auto f = splitStr(line, '|');
+        if (f.size() >= 2 && f[0] == "H") { T.h2h = widen(f[1].c_str()); continue; }
+        if (f.size() < 7 || f[0] != "T") continue;
+        TRow r;
+        r.id = atoi(f[1].c_str()); r.name = widen(f[2].c_str()); r.pos = atoi(f[3].c_str());
+        r.pts = atoi(f[4].c_str()); r.p = atoi(f[5].c_str()); r.gd = atoi(f[6].c_str());
+        if (f.size() > 7) r.form = widen(f[7].c_str());
+        T.rows.push_back(r);
+    }
+    if (T.rows.size() != 2) return 0;
+    ULONGLONG now = GetTickCount64();
+    T.t0 = now; T.tA0 = now; T.active = true; T.dirty = true;
+    EnterCriticalSection(&g_cs); g_tbl = T; LeaveCriticalSection(&g_cs);
     return 1;
 }
 
