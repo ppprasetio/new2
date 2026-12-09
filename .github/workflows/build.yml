@@ -1,0 +1,33 @@
+name: Build goalrush_pl.dll
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 (win32 threads, sama seperti build asli)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-win32
+
+      - name: Build DLL
+        run: |
+          x86_64-w64-mingw32-g++-win32 -std=c++17 -O2 -shared -static -static-libgcc -static-libstdc++ \
+            -o goalrush_pl.dll goalrush_pl.cpp \
+            -lgdiplus -ld3d11 -ldxgi -lole32 -lgdi32 -luuid -Wl,--kill-at
+
+      - name: Cek export
+        run: |
+          x86_64-w64-mingw32-objdump -p goalrush_pl.dll | grep -E "glpl_" 
+          ls -l goalrush_pl.dll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goalrush_pl
+          path: goalrush_pl.dll
