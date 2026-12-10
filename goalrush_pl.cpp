@@ -51,8 +51,9 @@ static bool              g_csInit = false;
 
 struct Cfg { bool right = true; int width = 450; int top = 70; int margin = 16; int opacity = 100; } g_cfg;
 
+static std::wstring g_nextComp;   // set by glpl_set_comp before glpl_push
 struct Card {
-    std::wstring kind, home, away, main, tag;
+    std::wstring comp, kind, home, away, main, tag;
     int hs = 0, as = 0, hid = 0, aid = 0, side = -1, dur = 4900;
     ULONGLONG t0 = 0;
     bool active = false, dirty = false;
@@ -176,7 +177,8 @@ static void drawText(Graphics& g, const std::wstring& s, FontFamily* ff, float s
 
 static void drawCrest(Graphics& g, int id, const std::wstring& name, float cx, float cy, float sz, FontFamily* ff) {
     Image* im = nullptr;
-    if (id > 0) { wchar_t b[64]; swprintf(b, 64, L"epl_badges\\%d.png", id); im = cachedCrest(b); }
+    if (id > 0) { wchar_t b[64]; swprintf(b, 64, L"epl_badges\\%d.png", id); im = cachedCrest(b);
+        if (!im) { swprintf(b, 64, L"laliga_badge\\%d.png", id); im = cachedCrest(b); } }
     if (im) {
         float w = (float)im->GetWidth(), h = (float)im->GetHeight();
         float sc = std::min(sz / w, sz / h);
@@ -247,6 +249,17 @@ static void paintCard(Graphics& g, const Card& c, bool flash) {
     const float rx0 = 38, rx1 = 418, hx0 = 38, hx1 = 418;   // header now flush with the card body
     const float hy0 = 0, hy1 = 30, r1y = 30, r2y = 78, r3y = 126, r3h = 40, rh = 48;
 
+    // league theme, same palettes as each league table (0 = Premier League)
+    int lg = 0;
+    { std::wstring u = c.comp; for (auto& ch : u) ch = (wchar_t)towupper(ch);
+      if (u == L"LA LIGA" || u == L"LALIGA") lg = 1; else if (u == L"SERIE A") lg = 2; else if (u == L"BUNDESLIGA") lg = 3; else if (u == L"LIGUE 1") lg = 4; }
+    Color rowBg(255, 255, 255, 255), rowFg(255, 58, 8, 92), hiBg(255, 58, 8, 92), hiFg(255, 255, 255, 255);
+    Color detBg(255, 241, 238, 245), detFg(255, 58, 8, 92), stripe(0, 0, 0, 0), boxBg(255, 232, 68, 122);
+    if (lg == 1) { rowBg = Color(255, 242, 242, 244); rowFg = Color(255, 20, 20, 28); hiBg = Color(255, 18, 34, 98); detBg = Color(255, 228, 228, 232); detFg = rowFg; stripe = boxBg = Color(255, 240, 88, 70); }
+    if (lg == 2) { rowFg = Color(255, 2, 10, 67); hiBg = Color(255, 33, 56, 254); detFg = rowFg; stripe = Color(255, 84, 198, 218); boxBg = Color(255, 1, 34, 93); }
+    if (lg == 3) { rowBg = Color(255, 45, 43, 46); rowFg = Color(255, 255, 255, 255); hiBg = Color(255, 73, 43, 50); detBg = Color(255, 39, 39, 39); detFg = rowFg; stripe = boxBg = Color(255, 199, 7, 24); }
+    if (lg == 4) { rowBg = Color(255, 22, 22, 22); rowFg = Color(255, 255, 255, 255); hiBg = Color(255, 86, 21, 84); detBg = Color(255, 38, 38, 38); detFg = rowFg; stripe = Color(255, 255, 127, 222); boxBg = Color(255, 0, 91, 245); }
+
     // soft shadow
     for (int i = 0; i < 4; i++) {
         GraphicsPath sp; roundPath(sp, rx0 + 2 - i, 8 + i, rx1 - rx0 + i * 2, 160 - 2 + i, 6, 6, 12, 12);
@@ -256,6 +269,10 @@ static void paintCard(Graphics& g, const Card& c, bool flash) {
     // header gradient by kind
     Color c1(255, 242, 108, 34), c2(255, 232, 68, 122), c3(255, 150, 70, 200);
     std::wstring label = c.kind;
+    if (lg == 1) { c1 = c2 = c3 = Color(255, 18, 34, 98); }
+    if (lg == 2) { c1 = Color(255, 1, 34, 93); c2 = Color(255, 14, 44, 160); c3 = Color(255, 33, 56, 254); }
+    if (lg == 3) { c1 = c2 = c3 = Color(255, 47, 47, 47); }
+    if (lg == 4) { c1 = c2 = c3 = Color(255, 8, 95, 255); }
     if (c.kind == L"RED CARD")             { c1 = Color(255, 214, 24, 40);  c2 = Color(255, 176, 14, 34);  c3 = Color(255, 120, 8, 28); }
     else if (c.kind == L"PENALTY MISSED")  { c1 = Color(255, 70, 70, 80);   c2 = Color(255, 52, 40, 70);   c3 = Color(255, 40, 20, 60); }
     else if (c.kind == L"VAR DECISION")    { c1 = Color(255, 36, 110, 240); c2 = Color(255, 90, 70, 220);  c3 = Color(255, 120, 50, 200); label = L"VAR"; }
@@ -268,6 +285,7 @@ static void paintCard(Graphics& g, const Card& c, bool flash) {
         lg.SetInterpolationColors(cols, pos, 3);
         g.FillPath(&lg, &hp);
     }
+    if (stripe.GetA()) { SolidBrush st(stripe); g.FillRectangle(&st, hx0, hy1 - 3.f, hx1 - hx0, 3.f); }
     drawText(g, label, ff, 24, FontStyleBold, Color(255, 255, 255, 255), hx0 + 18, hy0, 220, hy1, StringAlignmentNear);
     // LIVE
     { SolidBrush dot(Color(255, 255, 255, 255)); g.FillEllipse(&dot, hx1 - 70.f, 11.f, 7.f, 7.f); }
@@ -279,8 +297,8 @@ static void paintCard(Graphics& g, const Card& c, bool flash) {
         { r1y, homeHi, &c.home, c.hid, c.hs }, { r2y, awayHi, &c.away, c.aid, c.as } };
     for (int i = 0; i < 2; i++) {
         const Row& r = rows[i];
-        Color bg = r.hi ? Color(255, 58, 8, 92) : Color(255, 255, 255, 255);
-        Color fg = r.hi ? Color(255, 255, 255, 255) : Color(255, 58, 8, 92);
+        Color bg = r.hi ? hiBg : rowBg;
+        Color fg = r.hi ? hiFg : rowFg;
         SolidBrush bb(bg); g.FillRectangle(&bb, rx0, r.y, rx1 - rx0, rh);
         drawCrest(g, r.id, *r.name, rx0 + 28, r.y + rh / 2, 30, ff);
         drawText(g, upper(*r.name), ff, 25, FontStyleBold, fg, rx0 + 54, r.y, 250, rh, StringAlignmentNear, 235);
@@ -288,7 +306,7 @@ static void paintCard(Graphics& g, const Card& c, bool flash) {
         bool boxOn = flash && r.hi && isGoalKind(c.kind);
         if (boxOn) {
             GraphicsPath bp; roundPath(bp, rx1 - 62, r.y + 7, 40, rh - 14, 6, 6, 6, 6);
-            SolidBrush pk(Color(255, 232, 68, 122)); g.FillPath(&pk, &bp);
+            SolidBrush pk(boxBg); g.FillPath(&pk, &bp);
         }
         wchar_t sc[16]; swprintf(sc, 16, L"%d", r.score);
         drawText(g, sc, ff, 30, FontStyleBold, fg, rx1 - 62, r.y, 40, rh, StringAlignmentCenter);
@@ -297,25 +315,26 @@ static void paintCard(Graphics& g, const Card& c, bool flash) {
     // detail row
     {
         GraphicsPath dp; roundPath(dp, rx0, r3y, rx1 - rx0, r3h, 0, 0, 10, 10);
-        SolidBrush db(Color(255, 241, 238, 245)); g.FillPath(&db, &dp);
+        SolidBrush db(detBg); g.FillPath(&db, &dp);
         // ball glyph
-        Pen bp(Color(255, 58, 8, 92), 1.6f); g.DrawEllipse(&bp, rx0 + 22.f, r3y + r3h / 2 - 5.f, 10.f, 10.f);
-        SolidBrush bd(Color(255, 58, 8, 92)); g.FillEllipse(&bd, rx0 + 25.5f, r3y + r3h / 2 - 1.5f, 3.f, 3.f);
+        Pen bp(detFg, 1.6f); g.DrawEllipse(&bp, rx0 + 22.f, r3y + r3h / 2 - 5.f, 10.f, 10.f);
+        SolidBrush bd(detFg); g.FillEllipse(&bd, rx0 + 25.5f, r3y + r3h / 2 - 1.5f, 3.f, 3.f);
         std::wstring m = upper(c.main);
-        drawText(g, m, ff, 23, FontStyleBold, Color(255, 58, 8, 92), rx0 + 42, r3y, 250, r3h, StringAlignmentNear, 240);
+        drawText(g, m, ff, 23, FontStyleBold, detFg, rx0 + 42, r3y, 250, r3h, StringAlignmentNear, 240);
         if (!c.tag.empty()) {
             std::wstring t = upper(c.tag);
             Font tf(ff, 15, FontStyleBold, UnitPixel); StringFormat sf; RectF bd2;
             g.MeasureString(t.c_str(), -1, &tf, PointF(0, 0), &sf, &bd2);
             float tw = bd2.Width + 14, tx = rx1 - 16 - tw;
             GraphicsPath tp; roundPath(tp, tx, r3y + 9, tw, r3h - 18, 4, 4, 4, 4);
-            SolidBrush tb(Color(255, 58, 8, 92)); g.FillPath(&tb, &tp);
+            SolidBrush tb(lg ? hiBg : Color(255, 58, 8, 92)); g.FillPath(&tb, &tp);
             drawText(g, t, ff, 15, FontStyleBold, Color(255, 255, 255, 255), tx, r3y + 9, tw, r3h - 18, StringAlignmentCenter);
         }
     }
 
-    // Premier League lion on the left
-    Image* lion = cachedImg(L"epl_badges\\premier_league_lion.png");   // cached: used to be a disk read + PNG decode per paint
+    // league logo on the left (Premier League lion by default)
+    const wchar_t* logo = lg == 1 ? L"logos\\la_liga.png" : lg == 2 ? L"logos\\serie_a.png" : lg == 3 ? L"logos\\bundesliga.png" : lg == 4 ? L"logos\\ligue_1.png" : L"epl_badges\\premier_league_lion.png";
+    Image* lion = cachedImg(logo);   // cached: used to be a disk read + PNG decode per paint
     if (lion) {
         float w = (float)lion->GetWidth(), h = (float)lion->GetHeight();
         float sc = std::min(70.f / w, 84.f / h);
@@ -1888,6 +1907,7 @@ __declspec(dllexport) int glpl_push(const char* kind, const char* home, const ch
                                     const char* detail, int duration_ms, int home_id, int away_id, int side) {
     if (!g_hooked) return 0;
     Card c;
+    EnterCriticalSection(&g_cs); c.comp = g_nextComp; g_nextComp.clear(); LeaveCriticalSection(&g_cs);
     c.kind = upper(widen(kind)); c.home = widen(home); c.away = widen(away);
     std::wstring d = widen(detail);
     size_t p = d.find(L" | ");
@@ -1897,6 +1917,12 @@ __declspec(dllexport) int glpl_push(const char* kind, const char* home, const ch
     c.t0 = GetTickCount64(); c.active = true; c.dirty = true;
     EnterCriticalSection(&g_cs); g_card = c; LeaveCriticalSection(&g_cs);
     return 1;
+}
+
+__declspec(dllexport) void glpl_set_comp(const char* comp) {
+    if (!g_csInit || !comp) return;
+    std::wstring w = widen(comp);
+    EnterCriticalSection(&g_cs); g_nextComp = w; LeaveCriticalSection(&g_cs);
 }
 
 __declspec(dllexport) int glpl_perf_take(double* out_max_avg, int* out_over) {
